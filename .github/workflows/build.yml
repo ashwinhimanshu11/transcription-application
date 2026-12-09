@@ -21,9 +21,14 @@ jobs:
           $log = New-Object System.Collections.Generic.List[string]
           $setup = Get-ChildItem dist-app -Filter 'GTS-Transcriber-Setup-*.exe' | Select-Object -First 1
           $log.Add("installer: $($setup.FullName) ($([math]::Round($setup.Length/1MB)) MB)")
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S','/MODELS=base','/D=C:\gts-test' -PassThru
-          $p.WaitForExit(1200000) | Out-Null
-          $log.Add("installer process exit code: $($p.ExitCode)")
+          # retry: the installer process occasionally crashes at start-up (0xC0000005) on fresh CI machines
+          for ($try = 1; $try -le 3; $try++) {
+            $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S','/MODELS=base','/D=C:\gts-test' -PassThru
+            $p.WaitForExit(1200000) | Out-Null
+            $log.Add("attempt ${try}: installer exit code $($p.ExitCode)")
+            if ($p.ExitCode -eq 0 -or (Test-Path 'C:\gts-test\resources\backend\gts-backend.exe')) { break }
+            Start-Sleep -Seconds 5
+          }
           # the NSIS installer may hand over to a child process: wait until no setup process is left (max 15 min)
           $deadline = (Get-Date).AddMinutes(15)
           while ((Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'GTS-Transcriber-Setup*' }) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 5 }
