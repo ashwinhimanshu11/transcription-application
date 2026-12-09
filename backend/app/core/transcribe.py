@@ -12,7 +12,13 @@ _lock = threading.Lock()
 _cache: dict = {}
 
 
+_force_cpu = False
+
+
 def device_info():
+    import os
+    if _force_cpu or os.environ.get("GTS_DEVICE", "").lower() == "cpu":
+        return "cpu", "int8"
     try:
         import ctranslate2
         if ctranslate2.get_cuda_device_count() > 0:
@@ -41,9 +47,22 @@ def get_model(name: str):
                 raise NotEnoughMemory(
                     f"Not enough free memory to load '{name}': it needs about {need / 1000:.1f} GB free but only {have / 1000:.1f} GB is available. "
                     "Close other applications, or switch this clip to a smaller model" + (f" (e.g. '{smaller[0]}')." if smaller else " and download it from Models."))
-        _cache[name] = WhisperModel(str(path), device=dev, compute_type=ctype,
-                                    cpu_threads=max(1, (os.cpu_count() or 4) - 1))
-        return _cache[name]
+        threads = max(1, (os.cpu_count() or 4) - 1)
+        m = None
+        if dev == "cuda":
+            try:   # CUDA libs (cuBLAS/cuDNN) may be missing; they load lazily, so run a tiny warm-up
+                m = WhisperModel(str(path), device="cuda", compute_type=ctype, cpu_threads=threads)
+                list(m.transcribe(np.zeros(SR, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])
+            except Exception:
+                global _force_cpu
+                _force_cpu = True
+                m = None
+                gc.collect()
+                dev, ctype = "cpu", "int8"
+        if m is None:
+            m = WhisperModel(str(path), device=dev, compute_type=ctype, cpu_threads=threads)
+        _cache[name] = m
+        return m
 
 
 def detect_language(model, audio: np.ndarray, regions) -> tuple[str, float]:
