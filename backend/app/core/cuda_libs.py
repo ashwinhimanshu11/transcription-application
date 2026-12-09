@@ -40,11 +40,15 @@ def available() -> bool:
 
 
 def _wheel_url(pkg: str) -> tuple[str, int]:
+    """Newest release of `pkg` that ships a Windows wheel (the very latest sometimes doesn't)."""
     with urllib.request.urlopen(f"https://pypi.org/pypi/{pkg}/json", timeout=30) as r:
-        info = json.load(r)
-    for f in info["urls"]:
-        if f["filename"].endswith("win_amd64.whl"):
-            return f["url"], f["size"]
+        rel = json.load(r)["releases"]
+    def key(v):
+        return tuple(int(x) if x.isdigit() else 0 for x in v.split("."))
+    for v in sorted(rel, key=key, reverse=True):
+        for f in rel[v]:
+            if f["filename"].endswith("win_amd64.whl") and not f.get("yanked"):
+                return f["url"], f["size"]
     raise RuntimeError(f"No Windows wheel for {pkg}")
 
 
