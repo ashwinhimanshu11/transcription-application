@@ -38,6 +38,7 @@ def _gpu_ready():
 
 
 def get_model(name: str):
+    global _force_cpu
     from faster_whisper import WhisperModel
     with _lock:
         if name in _cache:
@@ -71,7 +72,6 @@ def get_model(name: str):
                 m = WhisperModel(str(path), device="cuda", compute_type=ctype, cpu_threads=threads)
                 list(m.transcribe(np.zeros(SR, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])
             except Exception:
-                global _force_cpu
                 _force_cpu = True
                 m = None
                 gc.collect()
