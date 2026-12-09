@@ -44,6 +44,12 @@ def download_models(spec: str) -> int:
             failed += 1; print(f"FAILED {n}: {err[0] if err else 'incomplete download'}", flush=True)
         else:
             print(f"OK {n} installed", flush=True)
+    try:   # GPU PCs: fetch CUDA runtime now so the first clip doesn't wait. Never fails the install.
+        from .core import transcribe as T, cuda_libs
+        if T.device_info()[0] == "cuda" and not cuda_libs.available():
+            cuda_libs.download(lambda m: print(m, flush=True))
+    except Exception as e:
+        print(f"NOTE GPU libraries not installed ({e}); will retry on first use, CPU meanwhile", flush=True)
     return 1 if failed else 0
 
 
@@ -58,6 +64,10 @@ def recommend() -> list[str]:
 
 
 def main():
+    try:
+        from .core import cuda_libs; cuda_libs.add_to_path()
+    except Exception:
+        pass
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--open-browser", action="store_true")

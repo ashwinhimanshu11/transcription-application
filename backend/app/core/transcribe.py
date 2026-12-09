@@ -50,6 +50,12 @@ def get_model(name: str):
         threads = max(1, (os.cpu_count() or 4) - 1)
         m = None
         if dev == "cuda":
+            try:
+                from . import cuda_libs
+                if not cuda_libs.available():
+                    cuda_libs.download()   # one-time, only on PCs with an NVIDIA GPU
+            except Exception:
+                pass                       # fall through: warm-up below fails -> CPU
             try:   # CUDA libs (cuBLAS/cuDNN) may be missing; they load lazily, so run a tiny warm-up
                 m = WhisperModel(str(path), device="cuda", compute_type=ctype, cpu_threads=threads)
                 list(m.transcribe(np.zeros(SR, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])
