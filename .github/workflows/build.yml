@@ -12,17 +12,31 @@ jobs:
       - run: pip install -r backend/requirements.txt -r backend/requirements-build.txt
       - run: python -m pytest tests -q -m "not slow"
       - run: python packaging/build.py
+      - uses: actions/upload-artifact@v4          # upload first, so the installer is available even if the smoke test fails
+        with: { name: windows-installer, path: dist-app/GTS-Transcriber-Setup-*.exe }
       - name: Smoke test - silent install must download a model
         shell: pwsh
         run: |
-          $setup = (Get-ChildItem dist-app\GTS-Transcriber-Setup-*.exe).FullName
-          Start-Process -FilePath $setup -ArgumentList '/S','/MODELS=base','/D=C:\gts-test' -Wait
+          $ErrorActionPreference = 'Continue'
+          $log = New-Object System.Collections.Generic.List[string]
+          $setup = Get-ChildItem dist-app -Filter 'GTS-Transcriber-Setup-*.exe' | Select-Object -First 1
+          $log.Add("installer: $($setup.FullName) ($([math]::Round($setup.Length/1MB)) MB)")
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S','/MODELS=base','/D=C:\gts-test' -PassThru
+          $p.WaitForExit(1200000) | Out-Null
+          $log.Add("installer process exit code: $($p.ExitCode)")
+          # the NSIS installer may hand over to a child process: wait until no setup process is left (max 15 min)
+          $deadline = (Get-Date).AddMinutes(15)
+          while ((Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like 'GTS-Transcriber-Setup*' }) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 5 }
+          $exe = 'C:\gts-test\resources\backend\gts-backend.exe'
           $model = Join-Path $env:APPDATA 'GTSTranscriber\models\base\model.bin'
-          if (-not (Test-Path $model)) { throw "installer did not download the model: $model missing" }
-          & 'C:\gts-test\resources\backend\gts-backend.exe' --recommend-models
-          if ($LASTEXITCODE -ne 0) { throw "installed backend does not run" }
-      - uses: actions/upload-artifact@v4
-        with: { name: windows-installer, path: dist-app/GTS-Transcriber-Setup-*.exe }
+          $log.Add("backend exe present: $(Test-Path $exe)")
+          $log.Add("model present: $(Test-Path $model)")
+          $log.Add("C:\gts-test contents: " + ((Get-ChildItem C:\gts-test -ErrorAction SilentlyContinue | ForEach-Object Name) -join ', '))
+          $log.Add("models dir: " + ((Get-ChildItem (Join-Path $env:APPDATA 'GTSTranscriber') -Recurse -ErrorAction SilentlyContinue | Select-Object -First 15 | ForEach-Object FullName) -join ' | '))
+          $ok = (Test-Path $exe) -and (Test-Path $model)
+          if (Test-Path $exe) { $r = & $exe --recommend-models 2>&1; $log.Add("backend --recommend-models: $r (exit $LASTEXITCODE)"); if ($LASTEXITCODE -ne 0) { $ok = $false } }
+          $log | ForEach-Object { Write-Host $_ }
+          if (-not $ok) { Write-Host ("::error title=Installer smoke test failed::" + ($log -join '%0A')); exit 1 }
   mac-linux:
     strategy: { matrix: { os: [macos-latest, ubuntu-latest] } }
     runs-on: ${{ matrix.os }}
