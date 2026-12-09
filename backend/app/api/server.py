@@ -48,7 +48,7 @@ def health():
 def config():
     return {"languages": list(languages.registry().values()), "models": models_mgr.status(),
             "timestamp_formats": list(FORMATS), "export_formats": list(exporters.EXT),
-            "export_defaults": exporters.DEFAULT_OPTS, "device": T.device_info()[0],
+            "export_defaults": exporters.DEFAULT_OPTS, "device": T.device_info()[0], "gpu_setup": cuda_libs.status,
             "memory": models_mgr.memory(), "best_fit": models_mgr.best_fit()}
 
 

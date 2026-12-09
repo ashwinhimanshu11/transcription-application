@@ -28,11 +28,23 @@ def device_info():
     return "cpu", "int8"
 
 
+def _gpu_ready():
+    try:
+        import ctranslate2
+        from . import cuda_libs
+        return ctranslate2.get_cuda_device_count() > 0 and cuda_libs.available()
+    except Exception:
+        return False
+
+
 def get_model(name: str):
     from faster_whisper import WhisperModel
     with _lock:
         if name in _cache:
-            return _cache[name]
+            if _cache[name][1] == "cpu" and not _force_cpu and _gpu_ready():
+                _cache.clear()   # GPU libraries arrived since: reload on the GPU
+            else:
+                return _cache[name][0]
         path = models_mgr.local_path(name)
         if path is None:
             raise RuntimeError(f"Model '{name}' is not downloaded yet.")
@@ -50,12 +62,11 @@ def get_model(name: str):
         threads = max(1, (os.cpu_count() or 4) - 1)
         m = None
         if dev == "cuda":
-            try:
-                from . import cuda_libs
-                if not cuda_libs.available():
-                    cuda_libs.download()   # one-time, only on PCs with an NVIDIA GPU
-            except Exception:
-                pass                       # fall through: warm-up below fails -> CPU
+            from . import cuda_libs
+            if not cuda_libs.available():
+                cuda_libs.ensure_in_background()   # fetch once in the background; CPU for now
+                dev, ctype = "cpu", "int8"
+        if dev == "cuda":
             try:   # CUDA libs (cuBLAS/cuDNN) may be missing; they load lazily, so run a tiny warm-up
                 m = WhisperModel(str(path), device="cuda", compute_type=ctype, cpu_threads=threads)
                 list(m.transcribe(np.zeros(SR, dtype=np.float32), language="en", beam_size=1, vad_filter=False)[0])
@@ -67,7 +78,7 @@ def get_model(name: str):
                 dev, ctype = "cpu", "int8"
         if m is None:
             m = WhisperModel(str(path), device=dev, compute_type=ctype, cpu_threads=threads)
-        _cache[name] = m
+        _cache[name] = (m, dev)
         return m
 
 

@@ -2,7 +2,7 @@
 
 Not bundled in the installer (~1 GB). Fetched once, only on PCs that have an NVIDIA GPU, from the
 official PyPI `nvidia-*-cu12` wheels into the app data folder, then added to the DLL search path."""
-import io, json, os, sys, urllib.request, zipfile
+import json, os, sys, time, urllib.request, zipfile
 from pathlib import Path
 from .config import data_dir
 
@@ -52,6 +52,33 @@ def _wheel_url(pkg: str) -> tuple[str, int]:
     raise RuntimeError(f"No Windows wheel for {pkg}")
 
 
+def _fetch(url: str, dest: Path, size: int, pkg: str, log):
+    """Resumable streaming download to dest (.part file), retrying stalls."""
+    part = dest.with_suffix(".part")
+    last_log = 0.0
+    for attempt in range(8):
+        have = part.stat().st_size if part.exists() else 0
+        if have >= size:
+            break
+        try:
+            req = urllib.request.Request(url, headers={"Range": f"bytes={have}-"} if have else {})
+            with urllib.request.urlopen(req, timeout=30) as r, open(part, "ab" if have and r.status == 206 else "wb") as f:
+                if have and r.status != 206:
+                    have = 0
+                while chunk := r.read(256 * 1024):
+                    f.write(chunk); have += len(chunk)
+                    if time.time() - last_log > 3:
+                        last_log = time.time()
+                        status["msg"] = f"{pkg} {100 * have // max(1, size)}%"
+                        log(f"PROGRESS cuda {pkg} {100 * have // max(1, size)}% ({have // 1_000_000}/{size // 1_000_000} MB)")
+        except Exception as e:
+            log(f"NOTE cuda download interrupted ({e}); retrying")
+            time.sleep(min(30, 2 ** attempt))
+    if not part.exists() or part.stat().st_size < size:
+        raise RuntimeError(f"download of {pkg} incomplete")
+    part.replace(dest)
+
+
 def download(log=print):
     """Download + unpack the DLLs. Raises on failure."""
     d = libs_dir(); d.mkdir(parents=True, exist_ok=True)
@@ -60,20 +87,27 @@ def download(log=print):
         for pkg in PACKAGES:
             url, size = _wheel_url(pkg)
             log(f"START cuda {pkg} (~{size // 1_000_000} MB)")
-            buf, got, last = io.BytesIO(), 0, -1
-            with urllib.request.urlopen(url, timeout=60) as r:
-                while chunk := r.read(1 << 20):
-                    buf.write(chunk); got += len(chunk)
-                    pct = int(100 * got / max(1, size))
-                    if pct // 10 != last // 10:
-                        last = pct; log(f"PROGRESS cuda {pkg} {min(pct, 99)}% ({got // 1_000_000}/{size // 1_000_000} MB)")
-            with zipfile.ZipFile(buf) as z:
+            whl = d / f"{pkg}.whl"
+            _fetch(url, whl, size, pkg, log)
+            with zipfile.ZipFile(whl) as z:
                 for n in z.namelist():
                     if n.lower().endswith(".dll"):
                         (d / Path(n).name).write_bytes(z.read(n))
+            whl.unlink()
         if not available():
             raise RuntimeError("downloaded, but the CUDA libraries still do not load")
-        status.update(state="ready")
+        status.update(state="ready", msg="")
         log("OK cuda libraries installed")
     except Exception as e:
         status.update(state="error", msg=str(e)); raise
+
+
+def ensure_in_background():
+    """Start the one-time download without blocking anything; CPU is used until it finishes."""
+    import threading
+    if available() or status["state"] == "downloading":
+        return
+    def run():
+        try: download(lambda m: None)
+        except Exception: pass
+    threading.Thread(target=run, daemon=True).start()

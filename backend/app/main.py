@@ -44,12 +44,6 @@ def download_models(spec: str) -> int:
             failed += 1; print(f"FAILED {n}: {err[0] if err else 'incomplete download'}", flush=True)
         else:
             print(f"OK {n} installed", flush=True)
-    try:   # GPU PCs: fetch CUDA runtime now so the first clip doesn't wait. Never fails the install.
-        from .core import transcribe as T, cuda_libs
-        if T.device_info()[0] == "cuda" and not cuda_libs.available():
-            cuda_libs.download(lambda m: print(m, flush=True))
-    except Exception as e:
-        print(f"NOTE GPU libraries not installed ({e}); will retry on first use, CPU meanwhile", flush=True)
     return 1 if failed else 0
 
 
@@ -83,6 +77,12 @@ def main():
     print(json.dumps({"event": "ready", "port": port}), flush=True)   # parent (Electron) reads this
     if a.open_browser:
         threading.Timer(1.5, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
+    try:   # NVIDIA PC without CUDA libraries: fetch them in the background (resumable); CPU is used meanwhile
+        from .core import transcribe as T, cuda_libs
+        if T.device_info()[0] == "cuda":
+            cuda_libs.ensure_in_background()
+    except Exception:
+        pass
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
