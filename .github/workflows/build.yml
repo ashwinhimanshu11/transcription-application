@@ -1,0 +1,42 @@
+name: build
+on: { workflow_dispatch: {}, push: { tags: ["v*"] } }
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pip install -r backend/requirements.txt -r backend/requirements-build.txt
+      - run: python -m pytest tests -q -m "not slow"
+      - run: python packaging/build.py
+      - name: Smoke test - silent install must download a model
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem dist-app\GTS-Transcriber-Setup-*.exe).FullName
+          Start-Process -FilePath $setup -ArgumentList '/S','/MODELS=base','/D=C:\gts-test' -Wait
+          $model = Join-Path $env:APPDATA 'GTSTranscriber\models\base\model.bin'
+          if (-not (Test-Path $model)) { throw "installer did not download the model: $model missing" }
+          & 'C:\gts-test\resources\backend\gts-backend.exe' --recommend-models
+          if ($LASTEXITCODE -ne 0) { throw "installed backend does not run" }
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-installer, path: dist-app/GTS-Transcriber-Setup-*.exe }
+  mac-linux:
+    strategy: { matrix: { os: [macos-latest, ubuntu-latest] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pip install -r backend/requirements.txt -r backend/requirements-build.txt
+      - run: python packaging/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.os }}
+          path: |
+            dist-app/*.dmg
+            dist-app/*.AppImage

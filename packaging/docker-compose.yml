@@ -1,0 +1,8 @@
+services:
+  gts:
+    build: { context: .., dockerfile: packaging/Dockerfile }
+    ports: ["127.0.0.1:8765:8765"]     # reachable from this machine only
+    volumes:
+      - gts-data:/data                 # models + projects
+      - ${AUDIO_DIR:-../samples}:/audio  # put clips here; add them in the UI via the upload button
+volumes: { gts-data: {} }

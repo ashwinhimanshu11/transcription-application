@@ -1,0 +1,7 @@
+# Language registry. To add a language, add an entry here — no code changes needed.
+# whisper: code passed to Whisper. sentence_end: characters that end a sentence.
+# script: informational (used for UI hints / font choice).
+languages:
+  - {code: en, name: English,  whisper: en, script: Latin,      sentence_end: ".?!", prompt_hint: ""}
+  - {code: hi, name: Hindi,    whisper: hi, script: Devanagari, sentence_end: "।.?!", prompt_hint: ""}
+  - {code: gu, name: Gujarati, whisper: gu, script: Gujarati,   sentence_end: "।.?!", prompt_hint: ""}
