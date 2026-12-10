@@ -43,7 +43,7 @@ jobs:
           $log | ForEach-Object { Write-Host $_ }
           if (-not $ok) { Write-Host ("::error title=Installer smoke test failed::" + ($log -join '%0A')); exit 1 }
   mac-linux:
-    strategy: { matrix: { os: [macos-latest, ubuntu-latest] } }
+    strategy: { matrix: { os: [macos-latest, macos-15-intel, ubuntu-latest] } }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
